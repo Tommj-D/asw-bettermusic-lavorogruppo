@@ -190,10 +190,11 @@ services:
     build:
       context: .
       args: {SERVICE: recensioni-seguite}
+    deploy:
+      replicas: 2
     environment:
       <<: *app-env
       SPRING_CLOUD_CONSUL_DISCOVERY_HOSTNAME: recensioni-seguite
-      SPRING_CLOUD_CONSUL_DISCOVERY_INSTANCEID: recensioni-seguite-docker
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: seguite_user

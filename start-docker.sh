@@ -58,8 +58,8 @@ export POSTGRES_PASSWORD
 printf '%s\n' 'Validazione della configurazione...'
 compose config --quiet
 printf '%s\n' 'Download delle immagini Consul e PostgreSQL...'
-compose pull consul postgres
-printf '%s\n' 'Build e avvio dei sette container; attesa degli healthcheck...'
+compose pull consul postgres kafka
+printf '%s\n' 'Build e avvio dei container; attesa degli healthcheck...'
 if compose up -d --build --wait --wait-timeout 300; then
     compose ps
 else
