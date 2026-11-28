@@ -179,46 +179,87 @@ Ecco alcune [note sull'Utilizzo di Kafka con Docker e Kubernetes](kafka/).
 # BetterMusic – Progetto di Architettura dei Sistemi Software (A.A. 2026-2027)
 
 ## Componenti del gruppo
-- Tommaso De Angelis 
+- Tommaso De Angelis 605955
+*(aggiungere matricola e nomi/matricole degli altri componenti)*
 
 ---
 
 ## Scelte progettuali
 
-### Gestione della cancellazione di una recensione (Punto 2)
+### 1. Comunicazione asincrona con Kafka (Punto 1)
+*(Inserire qui la descrizione degli eventi pubblicati da `album`, `recensioni` e `connessioni`, delle tabelle locali mantenute da `recensioni` e `recensioni-seguite` su PostgreSQL e della gestione della cancellazione delle connessioni)*
+
+### 2. Gestione della cancellazione di una recensione (Punto 2)
 - **Endpoint REST:** nel microservizio `recensioni` è stata aggiunta l'operazione `DELETE /recensioni/{recensioneId}` all'interno di `RecensioniController`, delegata a `RecensioniService` / `RecensioniServiceImpl`.
-- **Comportamento e codici di stato HTTP:** il servizio verifica la presenza della recensione nel database HSQLDB tramite il suo identificativo. Se la recensione esiste, viene eliminata e restituita al client con stato `200 OK` (nel formato `RecensioneResponse`), coerentemente con la convenzione già adottata nel servizio `connessioni`. Se l'identificativo non corrisponde ad alcuna recensione, viene sollevata una `ResponseStatusException` con stato `404 Not Found`.
+- **Comportamento e codici di stato HTTP:** il servizio verifica la presenza della recensione nel database PostgreSQL (`recensioni_db`) tramite il suo identificativo. Se la recensione esiste, viene eliminata e restituita al client con stato `200 OK` (nel formato `RecensioneResponse`), coerentemente con la convenzione già adottata nel servizio `connessioni`. Se l'identificativo non corrisponde ad alcuna recensione, viene restituita una risposta `404 Not Found`.
 - **Instradamento tramite API Gateway:** l'API Gateway espone l'operazione all'esterno sull'URL `DELETE /recensioni/recensioni/{recensioneId}`. Non è stata necessaria alcuna modifica alla configurazione del gateway, poiché la rotta `recensioni_route` (`Path=/recensioni/**` con filtro `StripPrefix=1`) inoltra già tutti i metodi HTTP verso il servizio `recensioni`.
 - **Evento di dominio (`recensioni-api`):** nel package `asw.bettermusic.recensioni.api.event` è stata definita la classe `RecensioneDeletedEvent`, contenente l'identificativo (`id`) della recensione eliminata, condivisa tra producer e consumer.
-- **Pubblicazione asincrona su Kafka (`recensioni`):** seguendo l'architettura esagonale (*Porte e Adattatori*) già adottata nel progetto, è stata introdotta l'interfaccia `RecensioniEventPublisherPort` nel package `domain` e la relativa implementazione `RecensioniKafkaEventPublisher` nel package `eventpublisher`. Quando `RecensioniServiceImpl.deleteRecensione(Long id)` elimina effettivamente una recensione dal database, pubblica un `RecensioneDeletedEvent` serializzato in JSON sul topic `recensioni-service-event-channel` tramite `KafkaTemplate` (configurabile tramite `asw.kafka.channel.out` e `SPRING_KAFKA_BOOTSTRAP_SERVERS`).
-- **Aggiornamento della replica locale (`recensioni-seguite`):** *(da completare in fase di integrazione con il Punto 1)* il consumer di `recensioni-seguite` intercetterà `RecensioneDeletedEvent` sullo stesso topic e rimuoverà la recensione corrispondente dalla propria replica locale HSQLDB in modo idempotente.
+- **Pubblicazione asincrona su Kafka (`recensioni`):** seguendo l'architettura esagonale (*Porte e Adattatori*) già adottata nel progetto, è stata introdotta l'interfaccia `RecensioniEventPublisherPort` nel package `domain` e la relativa implementazione `RecensioniKafkaEventPublisher` nel package `eventpublisher`. Quando `RecensioniServiceImpl.deleteRecensione(Long id)` elimina una recensione dal database, pubblica un `RecensioneDeletedEvent` serializzato in JSON sul canale Kafka `recensioni-service-event-channel` tramite `KafkaTemplate`.
+- **Aggiornamento delle recensioni seguite (`recensioni-seguite`):**
+  - in **modalità REST** (`RecensioniSeguiteServiceRestBasedImpl`), l'aggiornamento è immediato poiché `recensioni-seguite` interroga `recensioni` in modo sincrono a ogni richiesta;
+  - in **modalità Kafka** (`RecensioniSeguiteServiceKafkaBasedImpl`), il consumer di `recensioni-seguite` riceve `RecensioneDeletedEvent` dal canale `recensioni-service-event-channel` e rimuove la recensione corrispondente dalla propria copia locale dei dati salvata su PostgreSQL (`recensioni_seguite_db`), gestendo senza errori anche l'eventuale arrivo duplicato dello stesso messaggio.
+
+### 3. Rilascio con Docker e persistenza su PostgreSQL (Punto 3 ed estensione)
+*(Inserire qui una sintesi dell'architettura containerizzata: `docker-compose.yml` con Consul, Kafka, PostgreSQL, API Gateway, i microservizi e 2 istanze di `recensioni-seguite`, rimandando a [DOCKER.md](DOCKER.md) per i dettagli tecnici)*
 
 ---
 
 ## Istruzioni per costruire ed eseguire l'applicazione
 
 ### Prerequisiti
-- Java 21, Gradle, Docker / Docker Compose, `curl` e `jq`.
+- Docker e Docker Compose (`curl` e `jq` per gli script di test); per l'esecuzione locale senza container servono anche Java 21 e Gradle.
 
-### Compilazione ed esecuzione in locale
+### Modalità 1: Esecuzione completa con Docker Compose (Kafka + PostgreSQL + 2 repliche)
+Per i dettagli completi sulla configurazione Docker si rimanda a [DOCKER.md](DOCKER.md).
+
+1. Avviare l'intero stack (Consul, Kafka, PostgreSQL, API Gateway, i microservizi e 2 istanze di `recensioni-seguite`):
+   ```bash
+   export POSTGRES_PASSWORD=postgres
+   bash ./start-docker.sh
+   ```
+2. Eseguire gli script di inizializzazione e test su `http://127.0.0.1:8080` (attendendo 2–3 secondi al primo avvio a freddo per la creazione dei topic Kafka).
+3. Arrestare e rimuovere i container (l'opzione `-v` rimuove anche i volumi dati):
+   ```bash
+   docker compose down -v
+   ```
+
+### Modalità 2: Compilazione ed esecuzione in locale (REST o Kafka)
 1. Compilare tutti i moduli del progetto:
    ```bash
    gradle build
    ```
-2. Avviare Consul e Kafka (in Docker):
+2. Avviare Consul, Kafka e un'istanza PostgreSQL con i quattro database (`album_db`, `recensioni_db`, `connessioni_db`, `recensioni_seguite_db` inizializzati tramite `docker/postgres/init-databases.sh`):
    ```bash
-   ./start-consul.sh
-   cd kafka/docker && ./start-kafka.sh && cd ../..
+   bash ./start-consul.sh
+   (cd kafka/docker && bash ./start-kafka.sh)
+   docker run -d --name bettermusic-local-postgres -p 127.0.0.1:5432:5432 \
+     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
+     -e ALBUM_DB_USER=album_user -e ALBUM_DB_PASSWORD=postgres \
+     -e RECENSIONI_DB_USER=recensioni_user -e RECENSIONI_DB_PASSWORD=postgres \
+     -e CONNESSIONI_DB_USER=connessioni_user -e CONNESSIONI_DB_PASSWORD=postgres \
+     -e SEGUITE_DB_USER=seguite_user -e SEGUITE_DB_PASSWORD=postgres \
+     -v "$(pwd)/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro" \
+     postgres:18-alpine
    ```
-3. Avviare i microservizi:
+3. Scegliere la modalità di comunicazione tramite variabili d'ambiente e avviare i microservizi:
+   - **Modalità REST:**
+     ```bash
+     export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceRestBasedImpl
+     export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=rest
+     bash ./start-bettermusic.sh
+     ```
+   - **Modalità Kafka:**
+     ```bash
+     export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceKafkaBasedImpl
+     export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=kafka
+     bash ./start-bettermusic.sh
+     ```
+4. Per arrestare i servizi locali e l'infrastruttura:
    ```bash
-   ./start-bettermusic.sh
-   ```
-4. Per arrestare l'applicazione, Consul e Kafka:
-   ```bash
-   ./stop-bettermusic.sh
-   ./stop-consul.sh
-   cd kafka/docker && ./stop-kafka.sh && cd ../..
+   bash ./stop-bettermusic.sh
+   bash ./stop-consul.sh
+   docker rm -f bettermusic-local-postgres
+   (cd kafka/docker && bash ./stop-kafka.sh)
    ```
 
 ---
@@ -226,7 +267,7 @@ Ecco alcune [note sull'Utilizzo di Kafka con Docker e Kubernetes](kafka/).
 ## Script di prova e conteggi attesi
 
 ### Cancellazione di una recensione (`run-test-delete-recensioni.sh`)
-Sul modello del test minimale previsto dal progetto, sono stati aggiunti due script nella root del repository:
+Sul modello del test minimale previsto dal progetto, sono stati aggiunti due script nella root del repository (funzionanti sia in modalità REST sia in modalità Kafka e Docker):
 - `do-delete-recensioni.sh`: invia tramite API Gateway due richieste `DELETE` per rimuovere le recensioni con ID `2` e `6`.
 - `run-test-delete-recensioni.sh`: automatizza l'intero test partendo da database appena inizializzati:
   1. Esegue `./do-init-bettermusic-db.sh` e verifica che le recensioni seguite da **Alice, Bob e Carlo** siano inizialmente **5, 6 e 5** (su un totale di **6** recensioni).
@@ -240,5 +281,5 @@ Sul modello del test minimale previsto dal progetto, sono stati aggiunti due scr
 ---
 
 ## Limiti noti
-- **Basi di dati in memoria:** ogni microservizio utilizza un database HSQLDB in-memory; al riavvio dell'applicazione tutti i dati vengono persi ed è necessario rieseguire gli script di inizializzazione.
-- **Consistenza eventuale in modalità Kafka:** in seguito a una cancellazione, `recensioni-seguite` può impiegare alcuni millisecondi per riflettere l'eliminazione nella propria replica locale in attesa della consegna del messaggio da parte del broker Kafka.
+- **Allineamento asincrono in modalità Kafka:** in seguito a una creazione, aggiornamento o cancellazione, `recensioni` e `recensioni-seguite` possono impiegare alcuni millisecondi per aggiornare le rispettive copie locali dei dati su PostgreSQL in attesa della consegna dei messaggi da parte di Kafka.
+- **Avvio a freddo dei topic Kafka:** con un volume Kafka vuoto, i topic vengono creati automaticamente al primo evento pubblicato; al primissimo avvio è consigliabile attendere 2–3 secondi prima di eseguire gli script di inizializzazione dei dati.
