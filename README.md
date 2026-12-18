@@ -180,6 +180,7 @@ Ecco alcune [note sull'Utilizzo di Kafka con Docker e Kubernetes](kafka/).
 
 ## Componenti del gruppo
 - Tommaso De Angelis 605955
+- Emanuele Marzano 566201
 *(aggiungere matricola e nomi/matricole degli altri componenti)*
 
 ---
