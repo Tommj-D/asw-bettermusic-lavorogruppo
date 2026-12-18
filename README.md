@@ -187,7 +187,17 @@ Ecco alcune [note sull'Utilizzo di Kafka con Docker e Kubernetes](kafka/).
 ## Scelte progettuali
 
 ### 1. Comunicazione asincrona con Kafka (Punto 1)
-*(Inserire qui la descrizione degli eventi pubblicati da `album`, `recensioni` e `connessioni`, delle tabelle locali mantenute da `recensioni` e `recensioni-seguite` su PostgreSQL e della gestione della cancellazione delle connessioni)*
+Per eliminare l'accoppiamento sincrono tra i microservizi durante le operazioni di lettura, è stata introdotta un'architettura event-driven basata su Apache Kafka (affiancata all'implementazione REST originale, selezionabile tramite configurazione):
+
+- **Eventi di dominio e canali Kafka:**
+  - **Servizio album (`album-api`):** pubblica su `album-service-event-channel` gli eventi `AlbumCreatedEvent` e `AlbumUpdatedEvent` (contenenti `id`, `titolo`, `artista` e `generi`).
+  - **Servizio recensioni (`recensioni-api`):** pubblica su `recensioni-service-event-channel` gli eventi `RecensioneCreatedEvent` (con `id`, `recensore`, `idAlbum`, `sunto`) e `RecensioneDeletedEvent` (con `id`).
+  - **Servizio connessioni (`connessioni-api`):** pubblica su `connessioni-service-event-channel` gli eventi `ConnessioneCreatedEvent` e `ConnessioneDeletedEvent` (contenenti `id`, `utente`, `seguito` e `ruolo`).
+- **Copie locali dei dati (CQRS / Event-Driven Replication):**
+  - **`recensioni` (`recensioni_db`):** mantiene una copia locale degli album ricevendo gli eventi di album tramite `AlbumEventKafkaListener`, permettendo di validare l'esistenza di un album (cercandolo per titolo e artista) in fase di creazione di una recensione senza chiamate REST sincrone verso `album`.
+  - **`recensioni-seguite` (`recensioni_seguite_db`):** mantiene copie locali di album, recensioni e connessioni sottoscrivendo tutti e tre i canali Kafka tramite `RecensioniSeguiteEventKafkaListener`. Quando viene creata o eliminata una recensione o una connessione, oppure aggiornato un album, `recensioni-seguite` aggiorna in modo asincrono e idempotente le proprie tabelle locali su PostgreSQL, rispondendo alle query `GET /recensioniseguite/{utente}` interamente dal proprio database.
+- **Gestione della cancellazione delle connessioni:** alla ricezione di `ConnessioneDeletedEvent`, `recensioni-seguite` rimuove la specifica terna (`utente`, `seguito`, `ruolo`) dalla propria copia locale delle connessioni, garantendo che le query successive non includano più le recensioni associate al soggetto smesso di seguire.
+
 
 ### 2. Gestione della cancellazione di una recensione (Punto 2)
 - **Endpoint REST:** nel microservizio `recensioni` è stata aggiunta l'operazione `DELETE /recensioni/{recensioneId}` all'interno di `RecensioniController`, delegata a `RecensioniService` / `RecensioniServiceImpl`.
