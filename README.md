@@ -113,13 +113,20 @@ Per i dettagli tecnici sulla configurazione containerizzata si rimanda a [DOCKER
    ```
    *Risultato atteso:* `2`
 
-3. **Eseguire i test** seguendo i blocchi nella sezione *Test e verifiche* qui sotto:
-   - **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`);
-   - **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`);
-   - **Test 3 – Indipendenza dalle chiamate REST** (risposta `4` anche con `album`, `recensioni` e `connessioni` fermi).
+3. **Eseguire il ciclo completo dei test** (comandi nella sezione *Test e verifiche* più in basso):
+   - Esegui il **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`).
+   - Azzera i volumi Docker, riavvia lo stack e crea il topic degli album prima del test di cancellazione:
+     ```bash
+     export POSTGRES_PASSWORD=postgres
+     docker compose down -v && bash ./start-docker.sh
+     docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic album-service-event-channel && sleep 2
+     ```
+   - Esegui il **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`).
+   - Subito dopo (con le 4 recensioni rimaste), esegui il **Test 3 – Indipendenza dalle chiamate REST** (risposta `4` anche con `album`, `recensioni` e `connessioni` arrestati).
 
 4. **Arrestare lo stack e rimuovere container e volumi dati:**
    ```bash
+   export POSTGRES_PASSWORD=postgres
    docker compose down -v
    ```
    *Risultato atteso:* rimozione completa di container, reti e volumi (`postgres-data` e `kafka-data`).
@@ -148,7 +155,7 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
 ```
 *Risultato atteso:* `BUILD SUCCESSFUL` e tre container attivi in `docker ps` (`bettermusic-local-consul-1`, `bettermusic-kafka-1`, `bettermusic-local-postgres`).
 
-*(Nota: i due blocchi seguenti sono indipendenti e possono essere eseguiti in qualsiasi ordine).*
+*(Nota: i due blocchi seguenti sono indipendenti e possono essere eseguiti in qualsiasi ordine; i log applicativi vengono salvati in `/tmp/bettermusic.log` per mantenere pulito il terminale).*
 
 ---
 
@@ -158,13 +165,13 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
    ```bash
    export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceRestBasedImpl
    export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=rest
-   bash ./start-bettermusic.sh
+   bash ./start-bettermusic.sh > /tmp/bettermusic.log 2>&1
    sleep 20
    curl -s localhost:8500/v1/health/state/passing | jq '[.[] | select(.ServiceName != "")] | length'
    ```
    *Risultato atteso:* `5` (tutti e 5 i servizi Java sono attivi e registrati su Consul).
 
-2. **Eseguire i test** (sezione *Test e verifiche* qui sotto):
+2. **Eseguire i test** (comandi nella sezione *Test e verifiche* più in basso):
    - Esegui il **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`).
    - Azzera i 4 database e riavvia REST prima del test di cancellazione:
      ```bash
@@ -174,8 +181,8 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
        -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
        -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
        -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
-     bash ./start-bettermusic.sh
-     sleep 12
+     bash ./start-bettermusic.sh > /tmp/bettermusic.log 2>&1
+     sleep 20
      ```
    - Esegui il **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`).
 
@@ -198,13 +205,13 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
    ```bash
    export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceKafkaBasedImpl
    export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=kafka
-   bash ./start-bettermusic.sh
+   bash ./start-bettermusic.sh > /tmp/bettermusic.log 2>&1
    sleep 20
    curl -s localhost:8500/v1/health/state/passing | jq '[.[] | select(.ServiceName != "")] | length'
    ```
    *Risultato atteso:* `5` (tutti e 5 i servizi Java sono attivi e registrati su Consul).
 
-2. **Eseguire i test** (sezione *Test e verifiche* qui sotto):
+2. **Eseguire i test** (comandi nella sezione *Test e verifiche* più in basso):
    - Esegui il **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`).
    - Azzera i 4 database e riavvia Kafka prima del test di cancellazione:
      ```bash
@@ -214,8 +221,8 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
        -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
        -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
        -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
-     bash ./start-bettermusic.sh
-     sleep 12
+     bash ./start-bettermusic.sh > /tmp/bettermusic.log 2>&1
+     sleep 20
      ```
    - Esegui il **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`).
    - Subito dopo (con le 4 recensioni rimaste), esegui il **Test 3 – Indipendenza dalle chiamate REST** (risposta `4` anche dopo aver terminato `album.jar`, `recensioni.jar` e `connessioni.jar`).
