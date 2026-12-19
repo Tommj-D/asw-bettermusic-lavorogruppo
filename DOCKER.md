@@ -3,8 +3,8 @@
 Questo documento è la **guida operativa per eseguire BetterMusic in container** tramite Docker Compose (`docker-compose.yml`), senza dover installare Java o Gradle sulla macchina host.
 
 ### Rapporto con il `README.md`
-* **[README.md](README.md)** è il documento principale del progetto: descrive il dominio applicativo, gli endpoint REST, le scelte progettuali (eventi Kafka, copie locali su PostgreSQL, cancellazione delle recensioni) e i comandi per l'esecuzione locale direttamente sull'host.
-* **`DOCKER.md`** (questa guida) riguarda esclusivamente l'ambiente containerizzato: spiega come è composto lo stack Docker e fornisce la sequenza esatta dei comandi per avviare, verificare e arrestare i container.
+- **[README.md](README.md)** è il documento principale del progetto: descrive il dominio applicativo, gli endpoint REST, le scelte progettuali (eventi Kafka, copie locali su PostgreSQL, cancellazione delle recensioni) e la sequenza completa di avvio e test sia con Docker Compose sia in locale sull'host.
+- **`DOCKER.md`** (questa guida) approfondisce esclusivamente l'ambiente containerizzato: spiega come è composto lo stack Docker, le scelte di isolamento/sicurezza e i comandi dedicati ai container.
 
 ---
 
@@ -85,10 +85,11 @@ docker compose exec consul curl -s localhost:8500/v1/health/service/recensioni-s
 
 ### Passo 4 – Eseguire il test minimale (popolamento e aggiornamenti)
 
-Al primissimo avvio con volume Kafka vuoto, attendere 2–3 secondi prima del popolamento per dare tempo al broker di creare i topic.
+Al primissimo avvio con volume Kafka vuoto, attendere 3 secondi dopo `./do-init-albums.sh` per dare tempo al broker di creare il topic e sincronizzare la copia locale in `recensioni`.
 
 ```bash
-./do-init-bettermusic-db.sh && sleep 1
+./do-init-albums.sh && sleep 3
+./do-init-recensioni.sh && ./do-init-connessioni.sh && sleep 1
 ./run-sample-queries.sh | tail -n 15
 
 ./do-update-albums.sh && sleep 1
@@ -100,23 +101,35 @@ Al primissimo avvio con volume Kafka vuoto, attendere 2–3 secondi prima del po
 ./do-update-connessioni.sh && sleep 1
 ./run-sample-queries.sh | tail -n 15
 ```
-* **Conteggi attesi per Alice, Bob e Carlo:** `5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`.
+- **Conteggi attesi per Alice, Bob e Carlo:** `5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`.
 
 ---
 
 ### Passo 5 – Resettare i dati ed eseguire il test di cancellazione recensioni
 
-Il test di cancellazione parte da database appena inizializzati. Per azzerare i volumi, riavviare lo stack e lanciare lo script di verifica:
+Il test di cancellazione parte da database appena inizializzati. Per azzerare i volumi, riavviare lo stack, inizializzare il topic degli album e lanciare lo script di verifica:
 
 ```bash
-docker compose down -v
-bash ./start-docker.sh
-sleep 3
+export POSTGRES_PASSWORD=postgres
+docker compose down -v && bash ./start-docker.sh
+docker compose exec kafka kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --create --if-not-exists \
+  --topic album-service-event-channel && sleep 2
 ./run-test-delete-recensioni.sh
 ```
-* **Risultato atteso:**
-  * recensioni totali rimaste nel sistema: da `6` a `4`;
-  * recensioni seguite da **Alice, Bob e Carlo**: da `5, 6, 5` a `4, 4, 4` (vengono eliminate la recensione ID 2 e la recensione ID 6).
+- **Risultato atteso:**
+  - recensioni totali rimaste nel sistema: da `6` a `4`;
+  - recensioni seguite da **Alice, Bob e Carlo**: da `5, 6, 5` a `4, 4, 4` (vengono eliminate la recensione ID 2 e la recensione ID 6).
+
+Per verificare anche la risposta HTTP su identificativo inesistente e l'indipendenza dalle chiamate REST:
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:8080/recensioni/recensioni/999
+docker compose stop album recensioni connessioni
+curl -s localhost:8080/recensioni-seguite/recensioniseguite/Alice | jq length
+docker compose start album recensioni connessioni
+```
+- **Risultato atteso:** `404` sul primo comando e `4` sul secondo.
 
 ---
 
@@ -144,12 +157,14 @@ Endpoint principali raggiungibili anche da browser tramite API Gateway:
 
 ### Passo 7 – Arrestare l'applicazione
 
-* **Arresto mantenendo i volumi dati (PostgreSQL e Kafka):**
+- **Arresto mantenendo i volumi dati (PostgreSQL e Kafka):**
   ```bash
+  export POSTGRES_PASSWORD=postgres
   docker compose down
   ```
-* **Arresto con pulizia completa di container, reti e volumi:**
+- **Arresto con pulizia completa di container, reti e volumi:**
   ```bash
+  export POSTGRES_PASSWORD=postgres
   docker compose down -v
   ```
 
