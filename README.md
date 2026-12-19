@@ -119,7 +119,10 @@ Per i dettagli tecnici sulla configurazione containerizzata si rimanda a [DOCKER
      ```bash
      export POSTGRES_PASSWORD=postgres
      docker compose down -v && bash ./start-docker.sh
-     docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic album-service-event-channel && sleep 2
+     docker compose exec kafka kafka-topics.sh \
+       --bootstrap-server localhost:9092 \
+       --create --if-not-exists \
+       --topic album-service-event-channel && sleep 2
      ```
    - Esegui il **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`).
    - Subito dopo (con le 4 recensioni rimaste), esegui il **Test 3 – Indipendenza dalle chiamate REST** (risposta `4` anche con `album`, `recensioni` e `connessioni` arrestati).
@@ -177,10 +180,14 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
      ```bash
      bash ./stop-bettermusic.sh && sleep 2
      docker exec bettermusic-local-postgres psql -U postgres \
-       -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
-       -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
-       -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
-       -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
+       -c "DROP DATABASE IF EXISTS album_db;" \
+       -c "DROP DATABASE IF EXISTS recensioni_db;" \
+       -c "DROP DATABASE IF EXISTS connessioni_db;" \
+       -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+       -c "CREATE DATABASE album_db OWNER album_user;" \
+       -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+       -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" \
+       -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
      bash ./start-bettermusic.sh > /tmp/bettermusic.log 2>&1
      sleep 20
      ```
@@ -190,10 +197,14 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
    ```bash
    bash ./stop-bettermusic.sh && sleep 2
    docker exec bettermusic-local-postgres psql -U postgres \
-     -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
-     -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
-     -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
-     -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
+     -c "DROP DATABASE IF EXISTS album_db;" \
+     -c "DROP DATABASE IF EXISTS recensioni_db;" \
+     -c "DROP DATABASE IF EXISTS connessioni_db;" \
+     -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+     -c "CREATE DATABASE album_db OWNER album_user;" \
+     -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+     -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" \
+     -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
    ```
    *Risultato atteso:* processi Java arrestati e stampa di `DROP DATABASE` (x4) e `CREATE DATABASE` (x4).
 
@@ -217,10 +228,14 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
      ```bash
      bash ./stop-bettermusic.sh && sleep 2
      docker exec bettermusic-local-postgres psql -U postgres \
-       -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
-       -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
-       -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
-       -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
+       -c "DROP DATABASE IF EXISTS album_db;" \
+       -c "DROP DATABASE IF EXISTS recensioni_db;" \
+       -c "DROP DATABASE IF EXISTS connessioni_db;" \
+       -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+       -c "CREATE DATABASE album_db OWNER album_user;" \
+       -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+       -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" \
+       -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
      bash ./start-bettermusic.sh > /tmp/bettermusic.log 2>&1
      sleep 20
      ```
@@ -231,10 +246,14 @@ export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}'
    ```bash
    bash ./stop-bettermusic.sh && sleep 2
    docker exec bettermusic-local-postgres psql -U postgres \
-     -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
-     -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
-     -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
-     -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
+     -c "DROP DATABASE IF EXISTS album_db;" \
+     -c "DROP DATABASE IF EXISTS recensioni_db;" \
+     -c "DROP DATABASE IF EXISTS connessioni_db;" \
+     -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+     -c "CREATE DATABASE album_db OWNER album_user;" \
+     -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+     -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" \
+     -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
    ```
    *Risultato atteso:* processi Java arrestati e stampa di `DROP DATABASE` (x4) e `CREATE DATABASE` (x4).
 
@@ -294,7 +313,10 @@ Partendo da database vuoti *(in Docker Compose azzerare prima volumi e topic con
 ```bash
 export POSTGRES_PASSWORD=postgres
 docker compose down -v && bash ./start-docker.sh
-docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic album-service-event-channel && sleep 2
+docker compose exec kafka kafka-topics.sh \
+  --bootstrap-server localhost:9092 \
+  --create --if-not-exists \
+  --topic album-service-event-channel && sleep 2
 ```
 *Risultato atteso:* stack Docker riavviato pulito e topic Kafka pronto.
 
