@@ -265,6 +265,7 @@ bash ./stop-bettermusic.sh
 bash ./stop-consul.sh
 docker rm -f bettermusic-local-postgres
 (cd kafka/docker && bash ./stop-kafka.sh)
+gradle --stop
 ```
 *Risultato atteso:* arresto e rimozione di tutti i processi locali e dei container di supporto.
 
