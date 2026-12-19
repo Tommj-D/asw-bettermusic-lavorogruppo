@@ -93,10 +93,12 @@ L'intera applicazione può essere eseguita in container tramite `docker-compose.
 
 ### Prerequisiti
 - Docker e Docker Compose (`curl` e `jq` per eseguire gli script di test);
-- Java 21 e Gradle (necessari solo per compilare ed eseguire i JAR direttamente sull'host).
+- Java 21 e Gradle (necessari solo per la Modalità B in locale sull'host).
+
+---
 
 ### Modalità A: Esecuzione completa con Docker Compose (Kafka + PostgreSQL + 2 repliche)
-Per i dettagli completi sulla configurazione containerizzata si rimanda a [DOCKER.md](DOCKER.md).
+Per i dettagli tecnici sulla configurazione containerizzata si rimanda a [DOCKER.md](DOCKER.md).
 
 1. **Avviare l'intero stack (Consul, Kafka, PostgreSQL, API Gateway, microservizi e 2 istanze di `recensioni-seguite`):**
    ```bash
@@ -111,7 +113,10 @@ Per i dettagli completi sulla configurazione containerizzata si rimanda a [DOCKE
    ```
    *Risultato atteso:* `2`
 
-3. **Eseguire i test** seguendo i blocchi nella sezione *Test e verifiche* qui sotto (al primissimo avvio con volume Kafka vuoto attendere 2–3 secondi dopo la creazione degli album prima di inserire le recensioni).
+3. **Eseguire i test** seguendo i blocchi nella sezione *Test e verifiche* qui sotto:
+   - **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`);
+   - **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`);
+   - **Test 3 – Indipendenza dalle chiamate REST** (risposta `4` anche con `album`, `recensioni` e `connessioni` fermi).
 
 4. **Arrestare lo stack e rimuovere container e volumi dati:**
    ```bash
@@ -119,47 +124,89 @@ Per i dettagli completi sulla configurazione containerizzata si rimanda a [DOCKE
    ```
    *Risultato atteso:* rimozione completa di container, reti e volumi (`postgres-data` e `kafka-data`).
 
+---
+
 ### Modalità B: Esecuzione in locale sull'host (Modalità REST e Modalità Kafka)
 
-1. **Compilare tutti i moduli del progetto:**
-   ```bash
-   gradle build
-   ```
-   *Risultato atteso:* `BUILD SUCCESSFUL`
+#### 1. Preparazione dell'infrastruttura locale (da eseguire una sola volta)
+Compila il progetto, avvia Consul, Kafka e PostgreSQL con i 4 database e configura l'IP per Consul (necessario in WSL2/Linux):
 
-2. **Avviare Consul, Kafka e PostgreSQL con i 4 database:**
-   ```bash
-   bash ./start-consul.sh
-   (cd kafka/docker && bash ./start-kafka.sh)
-   docker run -d --name bettermusic-local-postgres -p 127.0.0.1:5432:5432 \
-     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
-     -e ALBUM_DB_USER=album_user -e ALBUM_DB_PASSWORD=postgres \
-     -e RECENSIONI_DB_USER=recensioni_user -e RECENSIONI_DB_PASSWORD=postgres \
-     -e CONNESSIONI_DB_USER=connessioni_user -e CONNESSIONI_DB_PASSWORD=postgres \
-     -e SEGUITE_DB_USER=seguite_user -e SEGUITE_DB_PASSWORD=postgres \
-     -v "$(pwd)/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro" \
-     postgres:18-alpine
-   ```
-   *Risultato atteso:* i tre container (`bettermusic-local-consul-1`, `bettermusic-kafka-1`, `bettermusic-local-postgres`) sono attivi in `docker ps`.
+```bash
+gradle build
+bash ./start-consul.sh
+(cd kafka/docker && bash ./start-kafka.sh)
+docker run -d --name bettermusic-local-postgres -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
+  -e ALBUM_DB_USER=album_user -e ALBUM_DB_PASSWORD=postgres \
+  -e RECENSIONI_DB_USER=recensioni_user -e RECENSIONI_DB_PASSWORD=postgres \
+  -e CONNESSIONI_DB_USER=connessioni_user -e CONNESSIONI_DB_PASSWORD=postgres \
+  -e SEGUITE_DB_USER=seguite_user -e SEGUITE_DB_PASSWORD=postgres \
+  -v "$(pwd)/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro" \
+  postgres:18-alpine
+export SPRING_CLOUD_CONSUL_DISCOVERY_PREFER_IP_ADDRESS=true
+export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}')
+```
+*Risultato atteso:* `BUILD SUCCESSFUL` e tre container attivi in `docker ps` (`bettermusic-local-consul-1`, `bettermusic-kafka-1`, `bettermusic-local-postgres`).
 
-3. **Configurare l'indirizzo IP di registrazione su Consul (necessario in WSL2/Linux quando Consul gira in container):**
-   ```bash
-   export SPRING_CLOUD_CONSUL_DISCOVERY_PREFER_IP_ADDRESS=true
-   export SPRING_CLOUD_CONSUL_DISCOVERY_IP_ADDRESS=$(hostname -I | awk '{print $1}')
-   ```
+*(Nota: i due blocchi seguenti sono indipendenti e possono essere eseguiti in qualsiasi ordine).*
 
-4. **Eseguire il ciclo completo di test in Modalità REST:**
-   * Avviare i microservizi in modalità REST e verificare su Consul che tutti e 5 siano `passing`:
+---
+
+#### 2A. Esecuzione e test in Modalità REST
+
+1. **Avviare i microservizi in modalità REST:**
+   ```bash
+   export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceRestBasedImpl
+   export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=rest
+   bash ./start-bettermusic.sh
+   sleep 20
+   curl -s localhost:8500/v1/health/state/passing | jq '[.[] | select(.ServiceName != "")] | length'
+   ```
+   *Risultato atteso:* `5` (tutti e 5 i servizi Java sono attivi e registrati su Consul).
+
+2. **Eseguire i test** (sezione *Test e verifiche* qui sotto):
+   - Esegui il **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`).
+   - Azzera i 4 database e riavvia REST prima del test di cancellazione:
      ```bash
-     export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceRestBasedImpl
-     export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=rest
+     bash ./stop-bettermusic.sh && sleep 2
+     docker exec bettermusic-local-postgres psql -U postgres \
+       -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
+       -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+       -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+       -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
      bash ./start-bettermusic.sh
      sleep 12
-     curl -s localhost:8500/v1/health/state/passing | jq length
      ```
-     *Risultato atteso:* `5`
-   * Eseguire i 4 passi del **Test minimale** (sezione *Test e verifiche*): conteggi attesi `5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`.
-   * Arrestare i servizi, azzerare i 4 database e riavviare in REST per eseguire il **Test di cancellazione recensioni**:
+   - Esegui il **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`).
+
+3. **Arrestare REST e pulire i database (lascia l'ambiente pronto per la Modalità Kafka):**
+   ```bash
+   bash ./stop-bettermusic.sh && sleep 2
+   docker exec bettermusic-local-postgres psql -U postgres \
+     -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
+     -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+     -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+     -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
+   ```
+   *Risultato atteso:* processi Java arrestati e stampa di `DROP DATABASE` (x4) e `CREATE DATABASE` (x4).
+
+---
+
+#### 2B. Esecuzione e test in Modalità Kafka
+
+1. **Avviare i microservizi in modalità Kafka:**
+   ```bash
+   export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceKafkaBasedImpl
+   export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=kafka
+   bash ./start-bettermusic.sh
+   sleep 20
+   curl -s localhost:8500/v1/health/state/passing | jq '[.[] | select(.ServiceName != "")] | length'
+   ```
+   *Risultato atteso:* `5` (tutti e 5 i servizi Java sono attivi e registrati su Consul).
+
+2. **Eseguire i test** (sezione *Test e verifiche* qui sotto):
+   - Esegui il **Test 1 – Test minimale** (`5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`).
+   - Azzera i 4 database e riavvia Kafka prima del test di cancellazione:
      ```bash
      bash ./stop-bettermusic.sh && sleep 2
      docker exec bettermusic-local-postgres psql -U postgres \
@@ -169,55 +216,39 @@ Per i dettagli completi sulla configurazione containerizzata si rimanda a [DOCKE
        -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
      bash ./start-bettermusic.sh
      sleep 12
-     ./run-test-delete-recensioni.sh
      ```
-     *Risultato atteso:* conteggi da `5, 6, 5` a `4, 4, 4` (`4` recensioni rimaste).
+   - Esegui il **Test 2 – Test di cancellazione recensioni** (`5, 6, 5` → `4, 4, 4` e `404` su ID `999`).
+   - Subito dopo (con le 4 recensioni rimaste), esegui il **Test 3 – Indipendenza dalle chiamate REST** (risposta `4` anche dopo aver terminato `album.jar`, `recensioni.jar` e `connessioni.jar`).
 
-5. **Passare alla Modalità Kafka e ripetere il ciclo completo di test:**
-   * Arrestare la modalità REST e azzerare nuovamente i 4 database:
-     ```bash
-     bash ./stop-bettermusic.sh && sleep 2
-     docker exec bettermusic-local-postgres psql -U postgres \
-       -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
-       -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
-       -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
-       -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
-     ```
-   * Avviare i microservizi in modalità Kafka:
-     ```bash
-     export ASW_RECENSIONISEGUITESERVICE_IMPLEMENTATION=RecensioniSeguiteServiceKafkaBasedImpl
-     export ASW_RECENSIONI_ALBUMCLIENT_IMPLEMENTATION=kafka
-     bash ./start-bettermusic.sh
-     sleep 12
-     curl -s localhost:8500/v1/health/state/passing | jq length
-     ```
-     *Risultato atteso:* `5`
-   * Eseguire il **Test minimale** (atteso: `5, 6, 5` → `5, 6, 5` → `6, 8, 7` → `7, 5, 8`).
-   * Ripetere l'azzeramento dei 4 database, riavviare con `bash ./start-bettermusic.sh && sleep 12`, lanciare `./run-test-delete-recensioni.sh` (atteso: `5, 6, 5` → `4, 4, 4`) e infine eseguire la **Verifica dell'indipendenza dalle chiamate REST** spegnendo `album`, `recensioni` e `connessioni` (`pkill -f "album.jar|recensioni.jar|connessioni.jar"` → query su Alice pari a `4`).
-
-6. **Arrestare i servizi locali e i container di supporto:**
+3. **Arrestare Kafka e pulire i database (lascia l'ambiente pronto per la Modalità REST):**
    ```bash
-   bash ./stop-bettermusic.sh
-   bash ./stop-consul.sh
-   docker rm -f bettermusic-local-postgres
-   (cd kafka/docker && bash ./stop-kafka.sh)
+   bash ./stop-bettermusic.sh && sleep 2
+   docker exec bettermusic-local-postgres psql -U postgres \
+     -c "DROP DATABASE IF EXISTS album_db;" -c "DROP DATABASE IF EXISTS recensioni_db;" \
+     -c "DROP DATABASE IF EXISTS connessioni_db;" -c "DROP DATABASE IF EXISTS recensioni_seguite_db;" \
+     -c "CREATE DATABASE album_db OWNER album_user;" -c "CREATE DATABASE recensioni_db OWNER recensioni_user;" \
+     -c "CREATE DATABASE connessioni_db OWNER connessioni_user;" -c "CREATE DATABASE recensioni_seguite_db OWNER seguite_user;"
    ```
-   
+   *Risultato atteso:* processi Java arrestati e stampa di `DROP DATABASE` (x4) e `CREATE DATABASE` (x4).
+
+---
+
+#### 3. Arresto dell'infrastruttura locale (al termine delle prove in locale)
+```bash
+bash ./stop-bettermusic.sh
+bash ./stop-consul.sh
+docker rm -f bettermusic-local-postgres
+(cd kafka/docker && bash ./stop-kafka.sh)
+```
+*Risultato atteso:* arresto e rimozione di tutti i processi locali e dei container di supporto.
+
 ---
 
 ## Test e verifiche (conteggi attesi)
 
-Entrambi i test producono gli **stessi identici risultati** in modalità REST, in modalità Kafka locale e nello stack Docker Compose.
+I comandi seguenti producono gli **stessi identici risultati** in Modalità A (Docker Compose), in Modalità B – REST e in Modalità B – Kafka.
 
-### 1. Test minimale
-
-Se si esegue in Docker su un ambiente già popolato, azzerare prima i volumi e riavviare lo stack:
-```bash
-docker compose down -v && bash ./start-docker.sh
-```
-*Risultato atteso:* container e volumi azzerati, stack riavviato con tutti i servizi `healthy` su `http://127.0.0.1:8080`.
-
-Eseguire poi i 4 passi in sequenza:
+### Test 1 – Test minimale (partendo da database vuoti)
 
 **Passo 1 – Popolamento iniziale dei database:**
 ```bash
@@ -250,17 +281,17 @@ Eseguire poi i 4 passi in sequenza:
 
 ---
 
-### 2. Test di cancellazione delle recensioni (`run-test-delete-recensioni.sh`)
+### Test 2 – Test di cancellazione delle recensioni (`run-test-delete-recensioni.sh`)
 
-Partendo da database vuoti, in Docker azzerare prima i volumi, riavviare lo stack e inizializzare il topic degli album:
+Partendo da database vuoti *(in Docker Compose azzerare prima volumi e topic con il blocco seguente; in locale usare il comando di reset indicato in 2A/2B)*:
 ```bash
 export POSTGRES_PASSWORD=postgres
 docker compose down -v && bash ./start-docker.sh
 docker compose exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic album-service-event-channel && sleep 2
 ```
-*Risultato atteso:* stack riavviato pulito, topic Kafka pronto e servizi attivi su `http://127.0.0.1:8080`.
+*Risultato atteso:* stack Docker riavviato pulito e topic Kafka pronto.
 
-Eseguire lo script automatico di test:
+Eseguire lo script automatico di verifica:
 ```bash
 ./run-test-delete-recensioni.sh
 ```
@@ -273,7 +304,7 @@ Eseguire lo script automatico di test:
   - **Bob:** scende a **`4`** (perde ID 2 e ID 6 per *RECENSORE*);
   - **Carlo:** scende a **`4`** (perde solo ID 6 per *GENERE*, mentre ID 2 era *Progressive Rock* non seguito).
 
-Per verificare anche la risposta HTTP su identificativo inesistente:
+Verificare infine la risposta HTTP su identificativo inesistente:
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:8080/recensioni/recensioni/999
 ```
@@ -281,35 +312,24 @@ curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:8080/recensioni/rec
 
 ---
 
-### 3. Verifica dell'indipendenza dalle chiamate REST in modalità Kafka
+### Test 3 – Verifica dell'indipendenza dalle chiamate REST in modalità Kafka
 
-**Obiettivo del test:** dimostrare che, in modalità Kafka, `recensioni-seguite` risponde alle interrogazioni leggendo **esclusivamente** dalla propria replica locale (`recensioni_seguite_db`) e non invoca via REST gli altri microservizi.
+**Obiettivo del test:** dimostrare che, in modalità Kafka, `recensioni-seguite` risponde alle interrogazioni leggendo **esclusivamente** dalla propria replica locale (`recensioni_seguite_db`) e non invoca via REST gli altri microservizi (cosa che invece avverrebbe in modalità REST, causando un errore HTTP se i servizi a monte fossero spenti).
 
-* **Comportamento in modalità REST:** `recensioni-seguite` interroga `album`, `recensioni` e `connessioni` a ogni richiesta; se quei servizi vengono arrestati, `GET /recensioniseguite/Alice` fallisce con errore HTTP (`500`/`503`).
-* **Comportamento in modalità Kafka:** i dati sono già stati sincronizzati tramite eventi Kafka; anche arrestando completamente `album`, `recensioni` e `connessioni` (lasciando attivi solo `api-gateway` e `recensioni-seguite`), l'endpoint continua a restituire regolarmente le **`4` recensioni** seguite da Alice.
+Partendo dallo stato del **Test 2** (in cui Alice segue **4** recensioni):
 
-Partendo dallo stato del test precedente (in cui Alice segue **4** recensioni):
-
-* **In Modalità A (Docker Compose):**
+- **In Modalità A (Docker Compose):**
   ```bash
-  # 1. Arresta i tre microservizi a monte
   docker compose stop album recensioni connessioni
-
-  # 2. Interroga recensioni-seguite tramite API Gateway (deve comunque rispondere 4)
   curl -s localhost:8080/recensioni-seguite/recensioniseguite/Alice | jq length
-
-  # 3. Riavvia i tre microservizi
   docker compose start album recensioni connessioni
   ```
   *Risultato atteso:* `4`
 
-* **In Modalità B (Esecuzione locale sull'host in Modalità Kafka):**
+- **In Modalità B (Locale – Modalità Kafka):**
   ```bash
-  # 1. Termina i tre processi Java a monte
   pkill -f "album.jar|recensioni.jar|connessioni.jar"
   sleep 2
-
-  # 2. Interroga recensioni-seguite tramite API Gateway (deve comunque rispondere 4)
   curl -s localhost:8080/recensioni-seguite/recensioniseguite/Alice | jq length
   ```
   *Risultato atteso:* `4`
